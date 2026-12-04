@@ -1,7 +1,7 @@
 # image: location, and version of the filebrowser-quantum to use
 image:
   repository: ghcr.io/gtsteffaniak/filebrowser
-  tag: 2.0.2-stable
+  tag: 2.1.0-stable
   pullPolicy: IfNotPresent
 
 # securityContext: of the pod
@@ -123,9 +123,10 @@ extraEnvSecrets: {}
  
 
 #config: contains application config file which will be mounted to the pod
-#config: these defaults are copied from https://github.com/gtsteffaniak/filebrowser/blob/v2.0.2-stable/frontend/public/config.generated.yaml
+#config: these defaults are copied from https://github.com/gtsteffaniak/filebrowser/blob/v2.1.0-stable/frontend/public/config.generated.yaml
 config:
   server:
+    searchResultsLimit: 1000                # maximum requested search results across all sources (default: 1000); quick search defaults to 100, advanced search to 500; size viewer remains limited to 200  validate:gte=1
     minSearchLength: 3                      # minimum length of search query to begin searching (default: 3)
     disableUpdateCheck: false               # disables backend update check service
     numImageProcessors: 4                   # number of concurrent image processing jobs used to create previews, default is 4.
@@ -176,6 +177,7 @@ config:
             configured: false               # true when explicitly set (allows intentional deny-all)
     cacheDir: "tmp"                         # path to the cache directory, used for thumbnails and other cached files
     cacheDirCleanup: false                  # whether to automatically cleanup the cache directory. Note: docker must also mount a persistent volume to persist the cache (default: false)
+    cacheDirMaxSizeMB: 0                    # maximum size in MB of the preview cache (cacheDir/diskcache). Past it, the least recently used files are deleted. 0 means no limit (default: 0)
     maxArchiveSize: 20                      # maximum archive/unarchive size in GB. 0 means no limit. (default: 20)
     filesystem:                             # filesystem settings
       createFilePermission: "644"           # Unix permissions like 644, 755, 2755 (default: 644)  validate:required,file_permission
@@ -194,6 +196,9 @@ config:
         retentionDays: 30                   # purge activity rows older than this many days (default 30)
         flushIntervalSeconds: 10            # buffer flush interval in seconds (default 10)
         maxBufferSize: 10000                # max in-memory buffer before immediate flush (default 10000)
+      quotas:                               # quota counter batch flush configuration
+        flushIntervalSeconds: 10            # default 10
+        flushMaxBuffers: 500                # default 500
   auth:
     tokenExpirationHours: 2                 # time in hours each web UI session token is valid for. Default is 2 hours.
     methods:
@@ -209,12 +214,14 @@ config:
       noauth: false                         # if set to true, overrides all other auth methods and disables authentication
       password:                             #  validate:omitempty
         enabled: true
+        adminUsername: "admin"              # secret: admin username auto-assigned. If not set, the default is "admin".
+        adminPassword: "----***---*admin----*****--"      # secret: password for admin auto-assigned admin account. If set, reset on startup.
         minLength: 20                       # minimum pasword length required, default is 5.  validate:omitempty
         signup: false                       # allow signups on login page if enabled -- not secure.  validate:omitempty
-        recaptcha:                          # recaptcha config, only used if signup is enabled  validate:omitempty
-          host: ""                          #  validate:required
-          key: ""                           #  validate:required
-          secret: ""                        #  validate:required
+        recaptcha:                          # recaptcha config. If configured will show up the checkbox verification in the login page  validate:omitempty
+          host: ""                          # google recaptcha host, for example: https://www.google.com/recaptcha/api.js  validate:required
+          key: ""                           # v2 site key  validate:required
+          secret: ""                        # secret: v2 secret key  validate:required
         enforcedOtp: false                  # if set to true, TOTP is enforced for all password users users. Otherwise, users can choose to enable TOTP.
       oidc:                                 #  validate:omitempty
         enabled: false                      # whether to enable this authentication method.
@@ -239,7 +246,7 @@ config:
         server: ""                          # scheme://host:port of the LDAP server (e.g. ldap://localhost:389)
         baseDN: ""                          # LDAP search base DN (e.g. dc=ldap,dc=goauthentik,dc=io)
         userDN: ""                          # Bind DN for service account (e.g. cn=admin,ou=users,dc=ldap,dc=goauthentik,dc=io)
-        userPassword: ""                    # Bind password for service account
+        userPassword: ""                    # secret: bind password for the LDAP service account
         userFilter: ""                      # Search filter for finding user by username. Default (&(cn=%s)(objectClass=user)); override e.g. (email=%s) or (sAMAccountName=%s) for other directories.
       jwt:                                  #  validate:omitempty
         enabled: false                      # whether to enable this authentication method.
@@ -258,8 +265,6 @@ config:
         rpId: ""                            # the Relying Party ID; if empty, auto-derived from base URL host
         rpOrigins:                          # allowed origins; if empty, auto-derived from base URL
         loginButtonText: ""                 # custom text for the passkey login button
-    adminUsername: "admin"                       # secret: the username of the admin user. If not set, the default is "admin".
-    adminPassword: "**hidden**"             # secret: the password of the admin user. If not set, the default is "admin".
     key: ""                                 # secret: HMAC key for JWT tokens. If unset in config/env, one is generated and stored in the application database.
     totpSecret: ""                          # secret: secret used to encrypt TOTP secrets
   frontend:
@@ -302,6 +307,7 @@ config:
       showTools: true                       # show sidebar links with category "tool"; default is true
     listing:
       deleteWithoutConfirming: false        # delete files without confirmation
+      promptRightCloseButton: false         # show the prompts close button on the right
       dateFormat: false                     # when false, the date is relative, when true, the date is an exact timestamp
       showHidden: false                     # show hidden files in the UI. On windows this includes files starting with a dot and windows hidden files
       quickDownload: false                  # show icon to download in one click
@@ -309,9 +315,13 @@ config:
       singleClick: false                    # open directory on single click, also enables middle click to open in new tab
       hideFileExt: ""                       # space separated list of file extensions to hide in UI
       showCopyPath: false                   # show copy path button in the context menu
+      showTypeColumn: false                 # show the Type column in list and compact views
+      showCreationDateColumn: false         # show the Creation date column in list and compact views
       deleteAfterArchive: true              # delete source files after successful creation/extraction of archives
       viewMode: "normal"                    # view mode to use: eg. normal, list, grid, or compact
       gallerySize: 3                        # 0-9 - the size of the gallery thumbnails
+      newFileTemplate:                      # list of custom filenames that will be used as template for new files
+        - ""
     preview:
       image: true                           # show thumbnails for image files
       video: true                           # show thumbnails for video files
@@ -324,7 +334,6 @@ config:
       folder: true                          # show thumbnails for folders that have previewable contents
       models: true                          # show live thumbnails for 3D models files
     fileViewer:
-      editorQuickSave: false                # show quick save button in editor
       autoplayMedia: true                   # autoplay media files in preview
       disableViewingExt: ""                 # comma separated list of file extensions to disable viewing for
       disableOnlyOfficeExt: ".md .txt .pdf .html .xml" # list of file extensions to disable onlyoffice editor for
@@ -342,6 +351,7 @@ config:
       uploadChunkSizeMb: 10
       clearAll: false
       downloadChunkSizeMb: 0
+      uploadStallTimeoutSeconds: 10         # seconds without progress before an upload is paused, 0 uses the default (10)
     account:
       permissions:
         api: false                          # allow api access
@@ -353,6 +363,41 @@ config:
       disableSettings: false                # disable the user from viewing the settings page
       loginMethod: "password"               # login method to use: eg. password, proxy, oidc
       disableUpdateNotifications: false     # disable update notifications banner for admin users
+      showAdvancedProfile: false            # show advanced profile settings in the user profile page
+  shareDefaults:                            # optional defaults for new shares; managed in the UI
+    shareTheme: ""
+    disableAnonymous: false
+    disableThumbnails: false
+    keepAfterExpiration: false
+    themeColor: ""
+    title: ""
+    description: ""
+    favicon: ""
+    quickDownload: false
+    hideNavButtons: false
+    disableSidebar: false
+    disableShareCard: false
+    enforceDarkLightMode: ""
+    viewMode: ""
+    enableOnlyOffice: false
+    shareType: ""
+    allowDelete: false
+    allowCreate: false
+    allowModify: false
+    disableFileViewer: false
+    disableDownload: false
+    allowReplacements: false
+    sidebarLinks:
+    showHidden: false
+    disableLoginOption: false
+    maxBandwidth: 0
+    allowedUsernames:
+    perUserDownloadLimit: false
+    extractEmbeddedSubtitles: false
+    downloadsLimit: 0
+    quotaLimitBytes: 0
+    hideFileExt: ""
+    banner: ""
   integrations:
     office:                                 #  validate:omitempty
       url: ""                               # The URL to the OnlyOffice Document Server, needs to be accessible to the user.  validate:required
@@ -397,5 +442,15 @@ config:
     externalUrl: ""                         # used by share links if set (eg. http://mydomain.com)
     internalUrl: ""                         # used by integrations if set, this is the base domain that an integration service will use to communicate with filebrowser (eg. http://localhost:8080)
     disableWebDAV: false                    # disable webdav support (default: false)
-    trustProxyHeaders: true                # honor X-Forwarded-* and X-Real-IP from a reverse proxy (default: false)
+    trustProxyHeaders: false                # honor X-Forwarded-* and X-Real-IP from a reverse proxy (default: false)
+    trustedProxies:                         # IPs/CIDRs of trusted proxies; forwarded client headers are only honored when the socket peer matches one of these (default: empty = forwarded headers ignored)
+    unixSocketTrustedUIDs:                  # UnixSocketTrustedUIDs and UnixSocketTrustedGIDs list peer credentials (Linux SO_PEERCRED) allowed to
+                                            # present X-Forwarded-* on a filesystem http.socket listener. When both are empty, peers are not trusted
+                                            # unless UnixSocketTrustAllLocalPeers is true (legacy; startup logs a warning). A GID allowlist trusts
+                                            # every peer with that GID, not only a single reverse-proxy process. Abstract sockets (@name) never trust
+                                            # forwarded headers.
+    unixSocketTrustedGIDs:
+    unixSocketTrustAllLocalPeers: false     # default false: set true to trust forwarded headers from any local filesystem socket peer when allowlists are empty
+    socketFileMode: ""                      # octal mode for filesystem http.socket (default "0660"); ignored for abstract sockets
+    socketGroup: ""                         # optional group name or numeric gid for the socket file (filesystem sockets only)
     disableRateLimit: false                 # turns off built-in auth route rate limiting and failed-login lockout (default false).
